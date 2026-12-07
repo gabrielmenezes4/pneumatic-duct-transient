@@ -16,7 +16,7 @@ from pneumatic_duct_transient import (Duct, Gas, RampInput, Outlet, simulate,
 CASES = [  # name, diameter [m], length [m], cells
     ("Duct 1: 0.25 in x 36 in", 0.25 * IN, 36 * IN, 60),
     ("Duct 2: 0.25 in x 8 in",  0.25 * IN, 8 * IN, 30),
-    ("Duct 3: 0.75 in x 2 m",   0.75 * IN, 2.0, 80),
+    ("Duct 3: 0.375 in x 2 m",  0.375 * IN, 2.0, 80),
 ]
 MDOT = 0.125 * LBM / 60          # 0.125 lb/min
 T_END = 0.40                     # s

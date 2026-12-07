@@ -41,7 +41,7 @@ python pneumatic_duct_transient.py -d 1in -l 20ft --orifice 0.25in --volume 0.5L
 # diameter x length sweep
 python pneumatic_duct_transient.py --sweep -d 6mm 12mm 25mm -l 2m 5m 10m
 
-# three-duct comparison (0.25 in x 36 in, 0.25 in x 8 in, 0.75 in x 2 m)
+# three-duct comparison (0.25 in x 36 in, 0.25 in x 8 in, 0.375 in x 2 m)
 python compare_ducts.py
 ```
 
@@ -52,19 +52,26 @@ Lengths accept `mm, cm, m, in, ft`; volumes `m3, L, cc, in3`; flows
 
 ![Three-duct comparison](examples/compare_ducts.png)
 
-| | 0.25 in × 36 in | 0.25 in × 8 in | 0.75 in × 2 m |
+| | 0.25 in × 36 in | 0.25 in × 8 in | 0.375 in × 2 m |
 |---|---|---|---|
 | Wave transit L/c | 2.66 ms | 0.59 ms | 5.83 ms |
-| Ripple during ramp | ±2.1 psi | ±0.6 psi | ±5.2 psi |
+| Ripple during ramp | ±2.1 psi | ±0.6 psi | ±3.2 psi |
 | Ringing period 4L/c | 10.7 ms | 2.4 ms | 23.3 ms |
-| Peak outlet pressure | 203.0 psig | 200.6 psig | 203.7 psig |
-| Ringing p-p 200–250 ms after ramp | 0.9 psi | ≈0 | 5.0 psi |
-| Steady Δp at 0.125 lb/min | 0.018 psi | 0.004 psi | 0.0002 psi |
+| Peak outlet pressure | 203.0 psig | 200.6 psig | 206.1 psig |
+| Ringing p-p 0–50 ms after ramp | 5.9 psi | 1.2 psi | 12.0 psi |
+| Ringing p-p 200–250 ms after ramp | 0.9 psi | ≈0 | 5.6 psi |
+| Steady Δp at 0.125 lb/min | 0.018 psi | 0.004 psi | 0.005 psi |
+
+How much ringing is left after the ramp depends on where the duct is in its
+4L/c cycle when the ramp stops. For the 0.375 in × 2 m duct, varying the ramp
+rate from 1100 to 1300 psig/s moves the post-ramp ringing between 10 and
+15 psi peak-to-peak (8 to 19 psi for a 0.75 in bore), so check a design over
+the full range of expected ramp rates.
 
 ## Validation
 
 - Steady Δp vs analytic isothermal flow (4 mm × 10 m): 1.986 vs 1.987 psi
-- Peak transient Δp vs ramp rate × L/c: 3.18 / 0.70 / 6.94 vs 3.20 / 0.71 / 6.99 psi
+- Peak transient Δp vs ramp rate × L/c: 3.18 / 0.70 / 6.95 vs 3.20 / 0.71 / 6.99 psi
 - Ringing period equals 4L/c; doubling the grid changes the peak by < 0.2 psi
 
 ## Limitations
