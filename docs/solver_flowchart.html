@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Duct Solver Flowchart</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<style>
+/* VOICE work: technical explainer for engineers reviewing the solver
+   IDEA an engineering datasheet / process sheet for a numerical model
+   PICTURE the solver flowchart, each box linked to its equations
+   COLOUR white ground, black ink, cobalt strip and loop zone, pale cobalt panels
+   TYPE Space Grotesk 600 + Inter
+   LAYOUT strip title; flowchart left + governing model right; step cards; references */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0f1a,#e8ecf8);--mute:light-dark(#475070,#9ba5c6);--acc:light-dark(#1240e0,#86a2ff);--zone:light-dark(#eef2ff,#111935);--panel:light-dark(#fff,#0e1430);--line:light-dark(#c8d2f4,#2a3560)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;letter-spacing:-.02em;line-height:1.1;margin:0}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.strip{background:#1240e0;color:#fff}
+.strip h1{font-size:clamp(30px,4.4vw,46px);text-wrap:balance;max-width:20ch}
+.strip p{margin:12px 0 0;max-width:72ch;color:#dfe6ff}
+.strip code{color:#fff}
+.top{display:grid;gap:32px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:1000px){.top{grid-template-columns:minmax(0,540px) minmax(0,1fr)}}
+.scroll{overflow-x:auto}
+figure{margin:0}
+figcaption{font-size:14px;color:var(--mute);margin-top:8px}
+.chart{display:block;width:100%;min-width:360px;height:auto;color:var(--ink);font-family:Inter,sans-serif}
+.chart a{cursor:pointer}
+.chart a:hover rect.n,.chart a:focus rect.n{stroke:var(--acc);stroke-width:2.2}
+.panel{background:var(--zone);border-radius:8px;padding:20px 22px;margin-bottom:20px}
+.panel h2{font-size:22px;margin-bottom:10px}
+.panel ul{margin:6px 0 0;padding-left:20px}
+.panel li{margin:4px 0}
+.katex-display{overflow-x:auto;overflow-y:hidden;padding:2px 0;margin:10px 0}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+h2.sec{font-size:30px;margin-bottom:6px}
+.lead{color:var(--mute);margin:0 0 20px;max-width:75ch}
+.cards{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr))}
+.card{border:1px solid var(--line);border-radius:8px;padding:18px 20px;background:var(--panel)}
+.card:target{outline:2px solid var(--acc)}
+.card h3{font-size:20px;display:flex;gap:10px;align-items:center}
+.b{flex:none;display:inline-grid;place-items:center;min-width:30px;height:30px;padding:0 6px;border-radius:15px;background:var(--acc);color:var(--bg);font:600 13px Inter,sans-serif}
+.card p{margin:10px 0}
+.meta{font-size:14px;color:var(--mute);border-top:1px solid var(--line);padding-top:8px;margin-top:12px}
+code{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+.refs{columns:2 420px;column-gap:40px;padding-left:28px;margin:0}
+.refs li{break-inside:avoid;margin-bottom:10px}
+a{color:var(--acc)}
+.note{font-size:14px;color:var(--mute)}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}}
+</style>
+</head>
+<body>
+<header class="band strip"><div class="wrap">
+<h1>How the pneumatic duct transient solver works</h1>
+<p>Calculation flow of <code>pneumatic_duct_transient.py</code>, from the 60 → 200 psig ramp at 1200 psig/s to the outlet pressure history. It solves 1D compressible flow with friction and wall heat transfer, ending in a fixed orifice that passes 0.125 lb/min in steady state. Click a box to jump to its equations.</p>
+</div></header>
+
+<section class="band"><div class="wrap top">
+<div>
+<figure>
+<div class="scroll">
+<svg class="chart" viewBox="0 0 540 1056" role="img" aria-label="Flowchart: inputs, orifice sizing, grid, initial state, then a time loop of boundary, cell state, momentum with friction, mass and energy, heat transfer and an RK4 step repeated until the end time, then post-processing and outputs">
+<defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--acc)"/></marker>
+</defs>
+<g fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)">
+<line x1="230" y1="72" x2="230" y2="94"/><line x1="230" y1="152" x2="230" y2="174"/>
+<line x1="230" y1="232" x2="230" y2="254"/><line x1="230" y1="312" x2="230" y2="374"/>
+<line x1="230" y1="422" x2="230" y2="438"/><line x1="230" y1="486" x2="230" y2="502"/>
+<line x1="230" y1="550" x2="230" y2="566"/><line x1="230" y1="614" x2="230" y2="630"/>
+<line x1="230" y1="678" x2="230" y2="704"/><line x1="230" y1="752" x2="230" y2="774"/>
+<line x1="230" y1="836" x2="230" y2="902"/><line x1="230" y1="960" x2="230" y2="982"/>
+</g>
+<rect x="16" y="330" width="508" height="550" rx="8" fill="var(--zone)" stroke="var(--acc)" stroke-width="1.2"/>
+<text x="32" y="352" font-size="14" font-weight="600" fill="var(--acc)">Time loop: march t from 0 to t_end</text>
+<rect x="30" y="366" width="404" height="322" rx="6" fill="none" stroke="var(--acc)" stroke-dasharray="5 4"/>
+<text transform="translate(452 527) rotate(90)" text-anchor="middle" font-size="12" fill="var(--acc)">rhs(): evaluated 4× per RK4 step</text>
+<g fill="none" stroke="var(--acc)" stroke-width="1.6"><polyline points="316,806 500,806 500,399 422,399" marker-end="url(#ara)"/></g>
+<text x="330" y="798" font-size="12" font-weight="600" fill="var(--acc)">yes: next step</text>
+<text x="240" y="862" font-size="12" font-weight="600">no</text>
+<polygon points="230,776 316,806 230,836 144,806" fill="var(--panel)" stroke="currentColor" stroke-width="1.4"/>
+<text x="230" y="811" text-anchor="middle" font-size="14" font-weight="600">t &lt; t_end ?</text>
+<g id="nodes"></g>
+</svg>
+</div>
+<figcaption>Steps 1–4 run once. Steps 5a–5e form the right-hand side of the ODE system and run four times per RK4 step (5f). The loop typically repeats 10,000–40,000 times.</figcaption>
+</figure>
+<div class="panel" style="margin:24px 0 0">
+<h2>Checks the results pass</h2>
+<div class="scroll"><table>
+<thead><tr><th>Check</th><th class="n">Simulated</th><th class="n">Expected</th></tr></thead>
+<tbody>
+<tr><td>Steady Δp, 4 mm × 10 m at 0.125 lb/min</td><td class="n">1.986 psi</td><td class="n">1.987 psi</td></tr>
+<tr><td>Peak Δp ≈ \(\dot p\,L/c\), duct 1 / 2 / 3</td><td class="n">3.18 / 0.70 / 6.94</td><td class="n">3.20 / 0.71 / 6.99</td></tr>
+<tr><td>Ringing period</td><td class="n">4L/c</td><td class="n">4L/c</td></tr>
+<tr><td>Grid doubled, change in peak</td><td class="n">&lt; 0.2 psi</td><td class="n">→ 0</td></tr>
+</tbody></table></div>
+</div>
+</div>
+
+<div>
+<div class="panel">
+<h2>The model being solved</h2>
+<p style="margin:0">One-dimensional compressible flow along the duct, written per unit length with mass flow \(\dot m=\rho u A\):</p>
+$$\frac{\partial(\rho A)}{\partial t}+\frac{\partial \dot m}{\partial x}=0$$
+$$\frac{\partial \dot m}{\partial t}+A\frac{\partial p}{\partial x}=-\frac{f\,\dot m|\dot m|}{2DA\rho}$$
+$$\frac{\partial(\rho A c_v T)}{\partial t}+\frac{\partial(\dot m\,c_pT)}{\partial x}=h\,\pi D\,(T_w-T)$$
+$$p=\rho R T,\qquad c=\sqrt{\gamma R T}$$
+<p style="margin:0" class="note">Mass, momentum and energy conservation with a perfect-gas closure. Discretised on a staggered grid into \(3N\) ordinary differential equations and integrated with RK4 [6, 7].</p>
+</div>
+<div class="panel">
+<h2>Assumptions and limits</h2>
+<ul>
+<li>Air as a perfect gas: \(R=287.05\) J/kg·K, \(\gamma=1.4\).</li>
+<li>Low Mach number. The convective momentum flux \(\partial(\rho u^2A)/\partial x\) and kinetic energy are dropped, so results are valid for \(M\lt 0.3\); the script warns above that.</li>
+<li>Quasi-steady friction. Unsteady laminar friction adds extra damping [9], so ringing amplitudes are upper bounds.</li>
+<li>Fully developed heat-transfer correlations, with the wall at a fixed \(T_w\).</li>
+<li>First-order upwind enthalpy, which smears temperature fronts slightly.</li>
+<li>Orifice treated as an isentropic nozzle × \(C_d\), venting to a fixed back pressure.</li>
+</ul>
+</div>
+<div class="panel" style="margin-bottom:0">
+<h2>What the computer is doing</h2>
+<p style="margin:0 0 8px">The state is three arrays of length \(N\): cell mass \(m_i\), cell internal energy \(U_i\) and link mass flow \(q_j\). Each RK4 step makes four vectorised <code>rhs()</code> calls. The time step is capped by the CFL limit, so short cells mean many steps:</p>
+<div class="scroll"><table>
+<thead><tr><th>Duct</th><th class="n">N</th><th class="n">dx</th><th class="n">dt ≈</th><th class="n">steps / 0.4 s</th></tr></thead>
+<tbody>
+<tr><td>0.25 in × 36 in</td><td class="n">60</td><td class="n">15.2 mm</td><td class="n">22 µs</td><td class="n">≈18,000</td></tr>
+<tr><td>0.25 in × 8 in</td><td class="n">30</td><td class="n">6.8 mm</td><td class="n">9.9 µs</td><td class="n">≈40,000</td></tr>
+<tr><td>0.75 in × 2 m</td><td class="n">80</td><td class="n">25 mm</td><td class="n">36 µs</td><td class="n">≈11,000</td></tr>
+</tbody></table></div>
+<p class="note" style="margin:8px 0 0">Values from the duct comparison runs, at 20 °C. Hot gas raises \(c\) and shortens dt slightly.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2 class="sec">Step by step</h2>
+<p class="lead">Each card gives the equations used at that step, where they live in the code, and their source. Pressures are absolute inside the solver: \(p=6894.76\cdot\text{psig}+101325\) Pa.</p>
+<div class="cards" id="cards"></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2 class="sec">References</h2>
+<ol class="refs">
+<li>Shapiro, A. H. (1953). <i>The Dynamics and Thermodynamics of Compressible Fluid Flow</i>, Vol. 1. Ronald Press. Isothermal flow with friction (ch. 6); nozzle flow and choking (ch. 4).</li>
+<li>Churchill, S. W. (1977). Friction-factor equation spans all fluid-flow regimes. <i>Chemical Engineering</i>, 84(24), 91–92.</li>
+<li>Gnielinski, V. (1976). New equations for heat and mass transfer in turbulent pipe and channel flow. <i>Int. Chemical Engineering</i>, 16(2), 359–368.</li>
+<li>Incropera, F. P., DeWitt, D. P., Bergman, T. L., Lavine, A. S. <i>Fundamentals of Heat and Mass Transfer</i>. Wiley. Laminar fully developed Nu = 3.66 at constant wall temperature.</li>
+<li>White, F. M. (2006). <i>Viscous Fluid Flow</i>, 3rd ed. McGraw-Hill. Sutherland laws for air viscosity and conductivity.</li>
+<li>Wylie, E. B., Streeter, V. L. (1993). <i>Fluid Transients in Systems</i>. Prentice Hall. Gas transients in lines, wave speed, line discretisation.</li>
+<li>Patankar, S. V. (1980). <i>Numerical Heat Transfer and Fluid Flow</i>. Hemisphere. Staggered grid and upwind differencing.</li>
+<li>Courant, R., Friedrichs, K., Lewy, H. (1928). Über die partiellen Differenzengleichungen der mathematischen Physik. <i>Math. Annalen</i>, 100, 32–74.</li>
+<li>Zielke, W. (1968). Frequency-dependent friction in transient pipe flow. <i>J. Basic Engineering</i>, 90(1), 109–115. Explains the extra damping not modelled here.</li>
+<li>ISO 6358-1:2013. Pneumatic fluid power: determination of flow-rate characteristics of components. An alternative (C, b) orifice description.</li>
+</ol>
+</div></section>
+
+<script>
+{
+const N=[
+ ["1","s1",16,56,"Inputs","D, L, ε · 60→200 psig @ 1200 psig/s · 0.125 lb/min"],
+ ["2","s2",96,56,"Size the end orifice (steady state)","duct Δp (isothermal) → p_out → Cd·A of orifice"],
+ ["3","s3",176,56,"Build the staggered grid","N cells (m, U) · N links (q) · dx = L/N"],
+ ["4","s4",256,56,"Initial state at 60 psig","uniform p, T; q = orifice flow at 60 psig"],
+ ["5a","s5a",376,46,"Inlet boundary p_in(t)","reservoir: imposed ramp at T_supply"],
+ ["5b","s5b",440,46,"Cell state","ρ = m/V, T = U/(m·cv), p = ρRT, μ(T), k(T)"],
+ ["5c","s5c",504,46,"Link momentum + friction","Churchill f(Re, ε/D) → dq/dt"],
+ ["5d","s5d",568,46,"Mass & energy balance","upwind enthalpy, orifice outflow at end"],
+ ["5e","s5e",632,46,"Wall heat transfer","Nu 3.66 / Gnielinski → h → Q_wall"],
+ ["5f","s5f",706,46,"RK4 step, dt from CFL","dt = 0.5·dx / max(c+|u|); store every dt_out"],
+ ["6","s6",904,56,"Post-processing","lag, overshoot, Δp, ringing, final averages"],
+ ["7","s7",984,56,"Outputs","console report · PNG plots · CSV"]];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+document.getElementById("nodes").innerHTML=N.map(([b,id,y,h,t,s])=>{
+ const cy=y+h/2,ty=h>50?y+23:y+19,sy=h>50?y+42:y+36;
+ return `<a href="#${id}" aria-label="${esc(t)}"><rect class="n" x="40" y="${y}" width="380" height="${h}" rx="6" fill="var(--panel)" stroke="currentColor" stroke-width="1.2"/>
+ <circle cx="64" cy="${cy}" r="${b.length>1?14:12}" fill="var(--acc)"/><text x="64" y="${cy+4.5}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--bg)">${b}</text>
+ <text x="88" y="${ty}" font-size="14" font-weight="600" fill="currentColor">${esc(t)}</text>
+ <text x="88" y="${sy}" font-size="12" fill="var(--mute)">${esc(s)}</text></a>`}).join("");
+
+const C=[
+["1","s1","Inputs",
+ `<p>Geometry, gas properties, the ramp and the outlet requirement. The inlet pressure is a clipped linear ramp starting at \\(t_0=5\\) ms:</p>
+ $$p_{in}(t)=p_0+(p_1-p_0)\\,\\mathrm{clip}\\!\\left(\\frac{t-t_0}{t_r},0,1\\right)$$
+ $$t_r=\\frac{200-60}{1200}=116.7\\text{ ms}$$
+ $$c_p=\\frac{\\gamma R}{\\gamma-1},\\qquad c_v=\\frac{R}{\\gamma-1}$$`,
+ "Duct, Gas, RampInput, Outlet dataclasses; parse_length / parse_mdot (ppm = lb/min)","—"],
+["2","s2","Size the end orifice",
+ `<p>Find the \\(C_dA\\) that passes \\(\\dot m=0.125\\) lb/min (0.945 g/s) with the inlet held at 200 psig. First, the isothermal compressible friction drop along the duct, iterated for \\(p_2\\):</p>
+ $$p_1^2-p_2^2=G^2RT\\left[f\\frac{L}{D}+2\\ln\\frac{p_1}{p_2}\\right],\\qquad G=\\frac{\\dot m}{A}$$
+ <p>Then the orifice law at \\(p_u=p_2\\), choked below the critical ratio:</p>
+ $$\\dot m=C_dA_o\\frac{p_u}{\\sqrt{RT_u}}\\sqrt{\\frac{2\\gamma}{\\gamma-1}\\left(r^{2/\\gamma}-r^{(\\gamma+1)/\\gamma}\\right)}$$
+ $$r=\\max\\!\\left(\\frac{p_d}{p_u},\\Big(\\frac{2}{\\gamma+1}\\Big)^{\\frac{\\gamma}{\\gamma-1}}\\right)$$
+ <p>So \\(C_dA=\\dot m/\\dot m(C_dA{=}1)\\) and \\(d=\\sqrt{4C_dA/(\\pi C_d)}\\), about 0.745 mm (0.029 in) at \\(C_d=0.62\\).</p>`,
+ "size_orifice_for_flow(), steady_dp_isothermal(), orifice_mdot()","[1]"],
+["3","s3","Build the staggered grid",
+ `<p>The duct is cut into \\(N\\) cells that hold mass and energy (pressure nodes). Between them sit \\(N\\) links that carry mass flow (momentum nodes). Link 0 connects the inlet reservoir to cell 0, and the last cell discharges through the orifice.</p>
+ $$\\Delta x=\\frac{L}{N},\\qquad V_i=A\\,\\Delta x,\\qquad V_{N-1}\\mathrel{+}=V_{end}$$
+ <p>Staggering keeps pressure and velocity coupled with no spurious checkerboard modes.</p>`,
+ "simulate(): dx, V, A_o, wall_area","[7]"],
+["4","s4","Initial state",
+ `<p>Uniform pressure and temperature at 60 psig. The orifice already flows its steady 60 psig rate, so opening it causes no start-up wave:</p>
+ $$m_i=\\frac{p_0V_i}{RT_s},\\qquad U_i=m_ic_vT_s,\\qquad q_j=\\dot m_{orifice}(p_0,T_s)$$`,
+ "simulate(): m, U, q initialisation","[1]"],
+["5a","s5a","Inlet boundary",
+ `<p>The supply is an ideal reservoir: imposed pressure, supply temperature, no inertia:</p>
+ $$p_{res}=p_{in}(t),\\qquad T_{res}=T_s,\\qquad \\rho_{res}=\\frac{p_{res}}{RT_s}$$
+ <p>Gas entering link 0 carries \\(c_pT_s\\). If flow reverses, it carries the cell's own enthalpy.</p>`,
+ "rhs(): p_res, T_res, rho_res","—"],
+["5b","s5b","Cell state and properties",
+ `$$\\rho_i=\\frac{m_i}{V_i},\\qquad T_i=\\frac{U_i}{m_ic_v},\\qquad p_i=\\rho_iRT_i$$
+ <p>Sutherland laws for air viscosity and conductivity:</p>
+ $$\\mu=1.716\\times10^{-5}\\Big(\\frac{T}{273.15}\\Big)^{3/2}\\frac{273.15+110.4}{T+110.4}$$
+ $$k=0.0241\\Big(\\frac{T}{273.15}\\Big)^{3/2}\\frac{273.15+194}{T+194}$$`,
+ "rhs(); Gas.mu(), Gas.k()","[5]"],
+["5c","s5c","Link momentum and friction",
+ `<p>Each link is accelerated by the pressure difference across it and slowed by wall friction, using the mean density of its two neighbours:</p>
+ $$\\frac{dq_j}{dt}=\\frac{A}{\\Delta x}\\left(p_{j-1}-p_j\\right)-\\frac{f\\,q_j|q_j|}{2DA\\bar\\rho_j},\\qquad Re=\\frac{|q|D}{A\\mu}$$
+ <p>Churchill's single correlation covers the laminar, transition and turbulent regimes:</p>
+ $$f=8\\left[\\Big(\\frac{8}{Re}\\Big)^{12}+\\frac{1}{(\\mathcal A+\\mathcal B)^{3/2}}\\right]^{1/12}$$
+ $$\\mathcal A=\\Big[2.457\\ln\\frac{1}{(7/Re)^{0.9}+0.27\\,\\varepsilon/D}\\Big]^{16},\\quad \\mathcal B=\\Big(\\frac{37530}{Re}\\Big)^{16}$$
+ <p>For \\(Re\\lt 10\\) the code uses \\(f=64/Re\\) directly, which avoids overflow.</p>`,
+ "rhs(): dq; churchill_f()","[2], [6]"],
+["5d","s5d","Mass and energy balance",
+ `<p>What enters a cell minus what leaves it. Enthalpy is carried at the upstream temperature (upwind):</p>
+ $$\\frac{dm_i}{dt}=q_i-q_{i+1},\\qquad \\frac{dU_i}{dt}=c_pT^{up}_i q_i-c_pT^{up}_{i+1}q_{i+1}+\\dot Q_i$$
+ $$T^{up}_j=\\begin{cases}T_{j-1}&q_j\\ge0\\\\T_j&q_j\\lt 0\\end{cases}$$
+ <p>At the duct end, \\(q_N=\\dot m_{orifice}(p_{N-1},T_{N-1},p_{back})\\) from the step 2 equation. Compression of the gas trapped near the end heats it (≈120 °C at 200 psig), which briefly reduces the orifice flow.</p>`,
+ "rhs(): T_adv, H, q_out, dm, dU","[1], [7]"],
+["5e","s5e","Wall heat transfer",
+ `<p>The compression-heated gas relaxes toward the wall temperature:</p>
+ $$\\dot Q_i=h\\,\\pi D\\,\\Delta x\\,(T_w-T_i),\\qquad h=\\frac{Nu\\,k}{D},\\quad Pr=0.71$$
+ $$Nu=\\begin{cases}3.66 & Re\\lt 2300\\\\[2pt] \\dfrac{(f/8)(Re-1000)Pr}{1+12.7\\sqrt{f/8}\\,(Pr^{2/3}-1)} & Re\\gt 4000\\end{cases}$$
+ <p>Blended linearly in between. Use <code>--adiabatic</code> to switch it off.</p>`,
+ "rhs(): heat_transfer block; nusselt()","[3], [4]"],
+["5f","s5f","RK4 step and time-step control",
+ `<p>The state \\(y=[m,U,q]\\) is advanced with classical fourth-order Runge–Kutta:</p>
+ $$y_{n+1}=y_n+\\frac{\\Delta t}{6}\\left(k_1+2k_2+2k_3+k_4\\right),\\quad k_i=\\mathrm{rhs}(\\cdot)$$
+ <p>The step is limited so a pressure wave crosses at most half a cell per step:</p>
+ $$\\Delta t=0.5\\,\\frac{\\Delta x}{\\max_i\\left(\\sqrt{\\gamma RT_i}+|u_i|\\right)}$$
+ <p>Steps are trimmed to land exactly on output times (every 0.2 ms by default, 20 µs in the comparison), where p, T and q are stored.</p>`,
+ "simulate(): RK4 while-loop, sample storage","[8]"],
+["6","s6","Post-processing",
+ `<p>Metrics are computed from the stored outlet and inlet histories:</p>
+ <ul style="margin:6px 0;padding-left:20px">
+ <li>Wave transit \\(L/c\\), ringing period \\(4L/c\\), peak and overshoot of \\(p_{out}\\).</li>
+ <li>Transient drop \\(\\max(p_{in}-p_x)\\), which tracks \\(\\Delta p_{max}\\approx\\dot p\\,L/c\\).</li>
+ <li>Mean lag \\(=\\overline{p_{in}-p_{out}}/\\dot p\\) during the ramp; 2% settling time.</li>
+ <li>"Final" values averaged over the last \\(\\max(16L/c,\\;5\\,dt_{out})\\) to filter residual ringing.</li>
+ <li>Steady drop re-checked against the step 2 equation at the final flow.</li>
+ </ul>`,
+ "compute_metrics(); compare_ducts.py extra outlet metrics","[1], [6]"],
+["7","s7","Outputs",
+ `<p>A console report (warning if \\(M\\gt 0.3\\) or the gas has not cooled), four-panel PNG plots (pressure histories, Δp, axial profiles, temperature and flow), and an optional CSV of the time history. Sweeps tabulate every diameter × length combination.</p>`,
+ "print_report(), plot_result(), sweep(), main()","—"]];
+document.getElementById("cards").innerHTML=C.map(([b,id,t,body,code,ref])=>
+ `<article class="card" id="${id}"><h3><span class="b">${b}</span>${t}</h3>${body}
+ <div class="meta">Code: <code>${esc(code)}</code>${ref!=="—"?` · Source: ${ref}`:""}</div></article>`).join("");
+}
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script>
+{const go=()=>{try{renderMathInElement(document.body,{delimiters:[{left:"$$",right:"$$",display:true},{left:"\\(",right:"\\)",display:false}],throwOnError:false})}catch(e){}};
+if(window.renderMathInElement)go();else window.addEventListener("load",go);}
+</script>
+</body>
+</html>
