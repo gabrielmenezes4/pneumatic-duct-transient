@@ -12,8 +12,16 @@ staggered finite-volume grid with RK4:
 - Compressible orifice outlet (choked / unchoked), optional end volume
 - Analytic isothermal compressible Δp for steady-state comparison
 
-See [`docs/solver_flowchart.html`](docs/solver_flowchart.html) for the
-calculation flowchart, the equations at each step and the references.
+## Calculation flowchart
+
+<img src="docs/solver_flowchart_diagram.png" alt="Solver flowchart" width="480">
+
+- [Full flowchart sheet (PNG)](docs/solver_flowchart_full.png): the flowchart
+  with the governing equations, assumptions, the equations at each step and
+  the references.
+- [Interactive version (HTML)](docs/solver_flowchart.html): download it and
+  open it in a browser; click a box to jump to its equations. GitHub shows
+  HTML files as source code only.
 
 ## Usage
 
