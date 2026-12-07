@@ -41,7 +41,7 @@ python pneumatic_duct_transient.py -d 1in -l 20ft --orifice 0.25in --volume 0.5L
 # diameter x length sweep
 python pneumatic_duct_transient.py --sweep -d 6mm 12mm 25mm -l 2m 5m 10m
 
-# three-duct comparison (0.25 in x 36 in, 0.25 in x 8 in, 0.375 in x 2 m)
+# three-duct comparison (1/4 in × 36 in, 1/4 in × 8 in, 3/8 in × 2 m)
 python compare_ducts.py
 ```
 
@@ -52,7 +52,7 @@ Lengths accept `mm, cm, m, in, ft`; volumes `m3, L, cc, in3`; flows
 
 ![Three-duct comparison](examples/compare_ducts.png)
 
-| | 0.25 in × 36 in | 0.25 in × 8 in | 0.375 in × 2 m |
+| | 1/4 in × 36 in | 1/4 in × 8 in | 3/8 in × 2 m |
 |---|---|---|---|
 | Wave transit L/c | 2.66 ms | 0.59 ms | 5.83 ms |
 | Ripple during ramp | ±2.1 psi | ±0.6 psi | ±3.2 psi |
@@ -63,9 +63,9 @@ Lengths accept `mm, cm, m, in, ft`; volumes `m3, L, cc, in3`; flows
 | Steady Δp at 0.125 lb/min | 0.018 psi | 0.004 psi | 0.005 psi |
 
 How much ringing is left after the ramp depends on where the duct is in its
-4L/c cycle when the ramp stops. For the 0.375 in × 2 m duct, varying the ramp
+4L/c cycle when the ramp stops. For the 3/8 in × 2 m duct, varying the ramp
 rate from 1100 to 1300 psig/s moves the post-ramp ringing between 10 and
-15 psi peak-to-peak (8 to 19 psi for a 0.75 in bore), so check a design over
+15 psi peak-to-peak (8 to 19 psi for a 3/4 in bore), so check a design over
 the full range of expected ramp rates.
 
 ## Validation
