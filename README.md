@@ -12,6 +12,11 @@ staggered finite-volume grid with RK4:
 - Compressible orifice outlet (choked / unchoked), optional end volume
 - Analytic isothermal compressible Δp for steady-state comparison
 
+## Article
+
+[Transient Response of Pneumatic Ducts to Fast Pressure Ramps](docs/article.md):
+a 3-page write-up of the method, verification, results and discussion.
+
 ## Calculation flowchart
 
 <img src="docs/solver_flowchart_diagram.png" alt="Solver flowchart" width="480">
