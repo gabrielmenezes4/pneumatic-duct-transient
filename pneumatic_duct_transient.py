@@ -48,6 +48,31 @@ Usage examples
 
 Units accepted on the command line: mm, cm, m, in, ft (lengths);
 m3, L, cc, in3 (volumes).  Internally everything is SI.
+
+Map to the flowchart (docs/solver_flowchart.html)
+-------------------------------------------------
+Code blocks are tagged "[Step N]" with the same numbering as the flowchart
+cards. Search for the tag to jump between the flowchart and the code.
+
+    [Step 1]  Inputs ................... Gas, Duct, RampInput, Outlet, parse_*()
+    [Step 2]  Size the end orifice ..... size_orifice_for_flow(),
+                                         steady_dp_isothermal(), orifice_mdot()
+    [Step 3]  Build the staggered grid . simulate()
+    [Step 4]  Initial state ............ simulate()
+    [Step 5]  Time loop ................ simulate() -> rhs() + RK4 loop
+      [5a] Inlet boundary .............. rhs()
+      [5b] Cell state and properties ... rhs(), Gas.mu(), Gas.k()
+      [5c] Link momentum and friction .. rhs(), churchill_f()
+      [5d] Mass and energy balance ..... rhs(), orifice_mdot()
+      [5e] Wall heat transfer .......... rhs(), nusselt()
+      [5f] RK4 step, dt from CFL ....... simulate() while-loop
+    [Step 6]  Post-processing .......... compute_metrics()
+    [Step 7]  Outputs .................. print_report(), plot_result(), sweep(), main()
+
+References (numbers as on the flowchart page):
+    [1] Shapiro (1953)  [2] Churchill (1977)  [3] Gnielinski (1976)
+    [4] Incropera & DeWitt  [5] White (2006)  [6] Wylie & Streeter (1993)
+    [7] Patankar (1980)  [8] Courant, Friedrichs & Lewy (1928)
 """
 from __future__ import annotations
 
@@ -102,7 +127,10 @@ def parse_mdot(t: str) -> float:
 
 
 # ----------------------------------------------------------------------------
-# Inputs
+# [Step 1] Inputs: geometry, gas, ramp and outlet requirement
+#   p_in(t) = p0 + (p1 - p0) * clip((t - t0) / t_r, 0, 1),  t_r = (p1 - p0) / rate
+#   cp = gamma R / (gamma - 1),  cv = R / (gamma - 1)
+#   psig -> Pa abs: p = 6894.76 * psig + 101325  (psig_to_pa above)
 # ----------------------------------------------------------------------------
 @dataclass
 class Gas:
@@ -119,6 +147,7 @@ class Gas:
     def cv(self):
         return self.R / (self.gamma - 1)
 
+    # [Step 5b] Gas properties used inside rhs(): Sutherland laws for air [5]
     @staticmethod
     def mu(T):
         """Sutherland viscosity for air [Pa s]."""
@@ -129,6 +158,8 @@ class Gas:
         """Thermal conductivity of air [W/m/K] (Sutherland-type fit)."""
         return 0.0241 * (T / 273.15) ** 1.5 * (273.15 + 194.0) / (T + 194.0)
 
+    # c = sqrt(gamma R T). Used only for the CFL time step [Step 5f] and the
+    # L/c, 4L/c metrics [Step 6]; the physical wave speed emerges from 5b-5d.
     def sound_speed(self, T):
         return np.sqrt(self.gamma * self.R * T)
 
@@ -156,7 +187,8 @@ class RampInput:
         return abs(self.p_end_psig - self.p_start_psig) / self.rate_psig_s
 
     def pressure(self, t):
-        """Inlet absolute pressure [Pa] at time t."""
+        """Inlet absolute pressure [Pa] at time t (the clipped ramp of Step 1,
+        imposed as the reservoir boundary in Step 5a)."""
         s = np.clip((t - self.t_start) / self.ramp_time, 0.0, 1.0)
         return psig_to_pa(self.p_start_psig + s * (self.p_end_psig - self.p_start_psig))
 
@@ -182,10 +214,15 @@ class Result:
 
 
 # ----------------------------------------------------------------------------
-# Correlations
+# Correlations (called from Steps 2, 5c, 5d and 5e)
 # ----------------------------------------------------------------------------
 def churchill_f(Re, rel_rough):
-    """Darcy friction factor, Churchill (1977), all flow regimes."""
+    """[Step 5c] Darcy friction factor, Churchill (1977) [2], all flow regimes.
+
+        f = 8 [ (8/Re)^12 + (A + B)^(-3/2) ]^(1/12)
+        A = [2.457 ln(1 / ((7/Re)^0.9 + 0.27 eps/D))]^16,  B = (37530/Re)^16
+    For Re < 10, f = 64/Re directly (avoids overflow of (8/Re)^12).
+    Also used for the steady duct drop in Step 2."""
     Re = np.asarray(Re, dtype=float)
     lam = Re < 10.0                      # pure laminar: avoid overflow of (8/Re)^12
     Re_c = np.maximum(Re, 10.0)
@@ -196,14 +233,23 @@ def churchill_f(Re, rel_rough):
 
 
 def nusselt(Re, Pr, f):
-    """Laminar Nu=3.66, Gnielinski for turbulent, blended across transition."""
+    """[Step 5e] Nusselt number for wall heat transfer.
+
+        Re < 2300 : Nu = 3.66 (laminar, constant wall temperature) [4]
+        Re > 4000 : Nu = (f/8)(Re-1000)Pr / (1 + 12.7 sqrt(f/8)(Pr^(2/3)-1)) [3]
+    Linear blend in between."""
     gn = (f / 8) * (Re - 1000) * Pr / (1 + 12.7 * np.sqrt(f / 8) * (Pr ** (2 / 3) - 1))
     w = np.clip((Re - 2300.0) / (4000.0 - 2300.0), 0.0, 1.0)
     return (1 - w) * 3.66 + w * np.maximum(gn, 3.66)
 
 
 def orifice_mdot(p_up, T_up, p_dn, Cd, A_o, gas: Gas):
-    """Compressible orifice mass flow (isentropic nozzle x Cd), sign-aware."""
+    """[Step 2 / 5d] Compressible orifice mass flow (isentropic nozzle x Cd) [1],
+    sign-aware.
+
+        mdot = Cd A_o p_u / sqrt(R T_u) * sqrt(2g/(g-1) (r^(2/g) - r^((g+1)/g)))
+        r = max(p_d/p_u, r*),  r* = (2/(g+1))^(g/(g-1)) = 0.528 (choked below)
+    Used to size the orifice in Step 2 and as the outlet boundary in Step 5d."""
     g, R = gas.gamma, gas.R
     sign = np.sign(p_up - p_dn)
     pu = np.where(sign >= 0, p_up, p_dn)
@@ -223,6 +269,15 @@ def simulate(duct: Duct, gas: Gas, ramp: RampInput, outlet: Outlet,
              n_cells: int = 80, t_end: float | None = None,
              heat_transfer: bool = True, cfl: float = 0.5,
              dt_out: float = 2e-4) -> Result:
+    """Steps 3 to 6: build the grid, set the initial state, run the time loop
+    and compute the metrics. Returns the stored time histories."""
+    # ------------------------------------------------------------------
+    # [Step 3] Build the staggered grid [7]
+    #   N cells hold mass m_i and internal energy U_i (pressure nodes);
+    #   N links hold mass flow q_j (momentum nodes). Link 0 joins the inlet
+    #   reservoir to cell 0; the last cell discharges through the orifice.
+    #   dx = L/N,  V_i = A dx,  V_(N-1) += V_end
+    # ------------------------------------------------------------------
     N = n_cells
     L, D, A = duct.length, duct.diameter, duct.area
     dx = L / N
@@ -237,14 +292,19 @@ def simulate(duct: Duct, gas: Gas, ramp: RampInput, outlet: Outlet,
 
     c0 = float(gas.sound_speed(gas.T_supply))
     if t_end is None:
-        # ramp + enough wave round-trips / friction settling time
+        # End time of the Step 5 loop: ramp + enough wave round-trips /
+        # friction settling time
         tau_f = (psig_to_pa(ramp.p_end_psig) / (R * gas.T_supply)) * D**2 / (32 * gas.mu(gas.T_supply))
         vol_ratio = 1 + outlet.end_volume / (A * L)
         t_end = ramp.t_start + ramp.ramp_time + max(0.15, 40 * L / c0,
                                                     3 * L**2 / (c0**2 * tau_f) * vol_ratio)
         t_end = min(t_end, 20.0)
 
-    # --- initial steady state at p_start (no flow if closed; solve if orifice)
+    # ------------------------------------------------------------------
+    # [Step 4] Initial state at p_start (60 psig)
+    #   m_i = p0 V_i / (R T_s),  U_i = m_i cv T_s,  q_j = mdot_orifice(p0, T_s)
+    #   Starting with the steady orifice flow avoids a spurious start-up wave.
+    # ------------------------------------------------------------------
     p0 = ramp.pressure(0.0)
     T0 = np.full(N, gas.T_supply)
     m = p0 * V / (R * T0)
@@ -253,14 +313,27 @@ def simulate(duct: Duct, gas: Gas, ramp: RampInput, outlet: Outlet,
     if A_o > 0:   # start from the steady flow the orifice passes at p_start
         q[:] = float(orifice_mdot(p0, gas.T_supply, p_back, outlet.Cd, A_o, gas))
 
+    # ------------------------------------------------------------------
+    # [Step 5] Time loop. rhs() holds Steps 5a-5e: it returns the time
+    # derivatives (dm/dt, dU/dt, dq/dt) and is evaluated 4x per RK4 step (5f).
+    # Together 5b-5d form the wave equation, so pressure waves travel at
+    # c = sqrt(gamma R T) without c being imposed anywhere [6].
+    # ------------------------------------------------------------------
     def rhs(t, m, U, q):
+        # [Step 5b] Cell state: rho = m/V, T = U/(m cv), p = rho R T
         rho = m / V
         T = U / (m * cv)
         p = rho * R * T
+
+        # [Step 5a] Inlet boundary: ideal reservoir at the imposed ramp
+        #   p_res = p_in(t), T_res = T_supply, rho_res = p_res / (R T_supply)
         p_res = ramp.pressure(t)
         T_res = gas.T_supply
         rho_res = p_res / (R * T_res)
 
+        # [Step 5c] Link momentum and friction [2], [6]
+        #   dq_j/dt = (A/dx)(p_(j-1) - p_j) - f q_j|q_j| / (2 D A rho_bar_j)
+        #   Re = |q| D / (A mu),  rho_bar_j = mean of the two neighbour cells
         # upstream/downstream states for each link j (links 0..N-1, link j feeds cell j)
         p_up = np.concatenate(([p_res], p[:-1]))
         T_up_n = np.concatenate(([T_res], T[:-1]))
@@ -268,12 +341,16 @@ def simulate(duct: Duct, gas: Gas, ramp: RampInput, outlet: Outlet,
         p_dn, T_dn, rho_dn = p, T, rho
         rho_l = 0.5 * (rho_up + rho_dn)
         T_l = 0.5 * (T_up_n + T_dn)
-        mu = gas.mu(T_l)
+        mu = gas.mu(T_l)                          # [Step 5b] Sutherland viscosity
         Re = np.abs(q) * D / (A * mu)
         f = churchill_f(Re, eps_D)
         dq = (A / dx) * (p_up - p_dn) - f * q * np.abs(q) / (2 * D * A * rho_l)
 
-        # upwind enthalpy transport
+        # [Step 5d] Mass and energy balance [1], [7]
+        #   dm_i/dt = q_i - q_(i+1)
+        #   dU_i/dt = cp T_up,i q_i - cp T_up,(i+1) q_(i+1) + Q_i
+        #   T_up = temperature of the upstream cell (first-order upwind)
+        #   Outlet: q_N = mdot_orifice(p_(N-1), T_(N-1), p_back)
         T_adv = np.where(q >= 0, T_up_n, T_dn)
         H = cp * T_adv * q                        # enthalpy flow on each link
         q_out = orifice_mdot(p[-1], T[-1], p_back, outlet.Cd, A_o, gas) if A_o > 0 else 0.0
@@ -282,15 +359,23 @@ def simulate(duct: Duct, gas: Gas, ramp: RampInput, outlet: Outlet,
         dm = q - q_next
         dU = H - H_next
 
+        # [Step 5e] Wall heat transfer [3], [4] (off with --adiabatic)
+        #   Q_i = h pi D dx (T_w - T_i),  h = Nu k / D,  Pr = 0.71
         if heat_transfer:
             qc = 0.5 * (np.abs(q) + np.abs(q_next))
             Re_c = qc * D / (A * gas.mu(T))
             Nu = nusselt(Re_c, Pr, churchill_f(Re_c, eps_D))
-            h = Nu * gas.k(T) / D
+            h = Nu * gas.k(T) / D                 # [Step 5b] Sutherland conductivity
             dU = dU + h * wall_area * (gas.T_wall - T)
         return dm, dU, dq, p, T, q_out
 
-    # --- explicit RK4 with CFL-limited step
+    # ------------------------------------------------------------------
+    # [Step 5f] RK4 step with CFL-limited time step [8]
+    #   y = [m, U, q],  y_(n+1) = y_n + dt/6 (k1 + 2 k2 + 2 k3 + k4)
+    #   dt = cfl * dx / max(c + |u|),  cfl = 0.5
+    #   Samples are stored every dt_out; steps are trimmed to land on them.
+    #   The loop condition below is the "t < t_end ?" diamond.
+    # ------------------------------------------------------------------
     n_out = int(t_end / dt_out) + 1
     t_s = np.linspace(0, t_end, n_out)
     P = np.empty((n_out, N)); TT = np.empty((n_out, N)); QQ = np.empty((n_out, N))
@@ -306,9 +391,11 @@ def simulate(duct: Duct, gas: Gas, ramp: RampInput, outlet: Outlet,
             k_out += 1
         if k_out >= n_out:
             break
+        # CFL limit: a wave may cross at most cfl * dx per step
         u = np.abs(q) / (A * m / V)
         dt = cfl * dx / float(np.max(gas.sound_speed(T) + u))
         dt = min(dt, t_s[k_out] - t) if t_s[k_out] - t > 1e-12 else dt
+        # k1 is (dm1, dU1, dq1) above; k2..k4 below, then the RK4 combination
         dm2, dU2, dq2, *_ = rhs(t + dt / 2, m + dt / 2 * dm1, U + dt / 2 * dU1, q + dt / 2 * dq1)
         dm3, dU3, dq3, *_ = rhs(t + dt / 2, m + dt / 2 * dm2, U + dt / 2 * dU2, q + dt / 2 * dq2)
         dm4, dU4, dq4, *_ = rhs(t + dt, m + dt * dm3, U + dt * dU3, q + dt * dq3)
@@ -317,14 +404,15 @@ def simulate(duct: Duct, gas: Gas, ramp: RampInput, outlet: Outlet,
         q = q + dt / 6 * (dq1 + 2 * dq2 + 2 * dq3 + dq4)
         t += dt
 
+    # "t < t_end ?" answered no: leave the loop and go to Step 6
     x = (np.arange(N) + 0.5) * dx
     res = Result(t_s, x, P, TT, QQ, PIN, QOUT)
-    res.metrics = compute_metrics(res, duct, gas, ramp, outlet)
+    res.metrics = compute_metrics(res, duct, gas, ramp, outlet)   # [Step 6]
     return res
 
 
 # ----------------------------------------------------------------------------
-# Post-processing
+# Steady-state helpers ([Step 2]) and post-processing ([Step 6])
 # ----------------------------------------------------------------------------
 def _first_cross(t, y, level, t_min=0.0):
     idx = np.where((y >= level) & (t >= t_min))[0]
@@ -332,8 +420,10 @@ def _first_cross(t, y, level, t_min=0.0):
 
 
 def steady_dp_isothermal(mdot, p_in, duct: Duct, gas: Gas, T=None):
-    """Analytic steady outlet pressure for isothermal compressible pipe flow:
-        p1^2 - p2^2 = G^2 R T [ f L/D + 2 ln(p1/p2) ]
+    """[Step 2] Analytic steady outlet pressure for isothermal compressible
+    pipe flow with friction [1] (also the steady-dp check in Step 6):
+        p1^2 - p2^2 = G^2 R T [ f L/D + 2 ln(p1/p2) ],  G = mdot / A
+    Solved for p2 by fixed-point iteration.
     Returns (p_out [Pa abs], dp [Pa]). NaN if the duct would choke."""
     T = gas.T_supply if T is None else T
     if mdot <= 0:
@@ -354,8 +444,10 @@ def steady_dp_isothermal(mdot, p_in, duct: Duct, gas: Gas, T=None):
 
 
 def size_orifice_for_flow(mdot, p_in_psig, duct: Duct, gas: Gas, outlet: Outlet):
-    """Effective orifice size that passes `mdot` [kg/s] in steady state when the
-    duct inlet is held at `p_in_psig`.
+    """[Step 2] Size the end orifice: effective orifice size that passes
+    `mdot` [kg/s] in steady state when the duct inlet is held at `p_in_psig`.
+
+        CdA = mdot / mdot(CdA = 1),  d = sqrt(4 CdA / (pi Cd))
 
     Steady state: duct friction drop (isothermal compressible Darcy) brings the
     pressure down to p_out, then the orifice (choked or not) passes mdot at p_out.
@@ -374,6 +466,11 @@ def size_orifice_for_flow(mdot, p_in_psig, duct: Duct, gas: Gas, outlet: Outlet)
 
 
 def compute_metrics(r: Result, duct: Duct, gas: Gas, ramp: RampInput, outlet: Outlet):
+    """[Step 6] Post-processing of the stored inlet/outlet histories:
+    wave transit L/c, outlet delay and lag, settling, peak and overshoot,
+    transient drop max(p_in - p_x) (tracks rate * L/c), final values averaged
+    over the last max(16 L/c, 5 dt_out), and the steady drop re-checked with
+    the Step 2 equation."""
     t, pin, pout = r.t, r.p_in, r.p[:, -1]
     p0, p1 = psig_to_pa(ramp.p_start_psig), psig_to_pa(ramp.p_end_psig)
     c0 = float(gas.sound_speed(gas.T_supply))
@@ -423,7 +520,11 @@ def compute_metrics(r: Result, duct: Duct, gas: Gas, ramp: RampInput, outlet: Ou
     return m
 
 
+# ----------------------------------------------------------------------------
+# [Step 7] Outputs: console report, plots, sweep table, CSV (in main)
+# ----------------------------------------------------------------------------
 def print_report(duct: Duct, ramp: RampInput, outlet: Outlet, m: dict):
+    """[Step 7] Console report, with warnings for Mach > 0.3 and unsettled T."""
     print("=" * 66)
     print(f"Duct: L = {duct.length:.3f} m ({duct.length / FT:.2f} ft), "
           f"D = {duct.diameter * 1e3:.2f} mm ({duct.diameter / IN:.3f} in)")
@@ -464,6 +565,8 @@ def print_report(duct: Duct, ramp: RampInput, outlet: Outlet, m: dict):
 
 
 def plot_result(r: Result, duct: Duct, ramp: RampInput, fname: str | None = None):
+    """[Step 7] Four-panel plot: pressures, inlet-outlet dp, axial profiles,
+    temperature and flow."""
     import matplotlib
     if fname:
         matplotlib.use("Agg")
@@ -516,6 +619,7 @@ def plot_result(r: Result, duct: Duct, ramp: RampInput, fname: str | None = None
 
 
 def sweep(diameters, lengths, gas, ramp, outlet, n_cells=60, heat_transfer=True, fname=None):
+    """[Step 7] Runs Steps 2-6 for every diameter x length and tabulates them."""
     keys = ["outlet_lag_90pct_vs_inlet_s", "outlet_overshoot_psi",
             "max_transient_dp_psi", "steady_dp_psi"]
     table = {k: np.full((len(diameters), len(lengths)), np.nan) for k in keys}
@@ -552,6 +656,7 @@ def sweep(diameters, lengths, gas, ramp, outlet, n_cells=60, heat_transfer=True,
 # CLI
 # ----------------------------------------------------------------------------
 def main():
+    # [Step 1] Inputs from the command line
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-d", "--diameter", type=parse_length, nargs="+", default=[parse_length("0.5in")])
     ap.add_argument("-l", "--length", type=parse_length, nargs="+", default=[parse_length("5m")])
@@ -586,7 +691,8 @@ def main():
     p_size = a.p_end if a.mdot_at is None else a.mdot_at
 
     def outlet_for(duct):
-        """Fixed orifice: either given, or sized so the steady flow equals --mdot."""
+        """[Step 2] Fixed orifice: either given, or sized so the steady flow
+        equals --mdot."""
         if a.orifice is not None:
             return Outlet(a.volume, a.orifice, a.Cd, a.p_back)
         if a.mdot <= 0:
@@ -604,9 +710,10 @@ def main():
         return
 
     duct = Duct(a.length[0], a.diameter[0], a.roughness)
-    outlet = outlet_for(duct)
+    outlet = outlet_for(duct)                                    # [Step 2]
     r = simulate(duct, gas, ramp, outlet, n_cells=a.cells, t_end=a.t_end,
-                 heat_transfer=not a.adiabatic)
+                 heat_transfer=not a.adiabatic)                  # [Steps 3-6]
+    # [Step 7] Outputs
     print_report(duct, ramp, outlet, r.metrics)
     if a.csv:
         np.savetxt(a.csv, np.column_stack([r.t, pa_to_psig(r.p_in), pa_to_psig(r.p[:, -1]),
