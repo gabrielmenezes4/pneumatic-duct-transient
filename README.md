@@ -73,6 +73,20 @@ rate from 1100 to 1300 psig/s moves the post-ramp ringing between 10 and
 15 psi peak-to-peak (8 to 19 psi for a 3/4 in bore), so check a design over
 the full range of expected ramp rates.
 
+## Steady pressure-drop curves
+
+`pressure_drop_curves.py` sweeps airflow and plots the steady pressure drop and
+outlet pressure of the three ducts, using the solver's own isothermal
+compressible friction model (Churchill f).
+
+```bash
+python pressure_drop_curves.py                    # 200 and 60 psig inlet, 0-10 lb/min
+python pressure_drop_curves.py --p-in 200 150 60 --max-flow 3
+python pressure_drop_curves.py --log              # log-log drop chart
+```
+
+![Pressure-drop curves](examples/pressure_drop_curves.png)
+
 ## Validation
 
 - Steady Δp vs analytic isothermal flow (4 mm × 10 m): 1.986 vs 1.987 psi

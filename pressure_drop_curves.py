@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Steady pressure-drop curves (pressure vs airflow) for the three ducts.
+
+Uses the same steady pressure-drop model as pneumatic_duct_transient.py
+(flowchart Step 2, also the steady-dp check in Step 6):
+
+    isothermal compressible pipe flow with friction [Shapiro 1953]
+        p1^2 - p2^2 = G^2 R T [ f L/D + 2 ln(p1/p2) ],   G = mdot / A
+    Darcy friction factor f from Churchill (1977), all flow regimes,
+    viscosity from Sutherland's law, wall roughness 15 um.
+
+For each duct and each inlet pressure, the airflow is swept from zero up to a
+maximum; at every flow the outlet pressure p2 and the drop dp = p1 - p2 are
+computed. Results go to a chart (pressure_drop_curves.png) and a table
+(pressure_drop_curves.csv).
+
+    python pressure_drop_curves.py                         # 200 and 60 psig inlet, 0-10 lb/min
+    python pressure_drop_curves.py --p-in 200 --max-flow 5 --points 400
+    python pressure_drop_curves.py --log                   # log-log dp chart
+
+The curves are for steady flow only: no ramp, no waves, no orifice. They show
+how much pressure a duct loses when it carries a given airflow continuously.
+"""
+import argparse
+import math
+
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")                    # render to file, no display needed
+import matplotlib.pyplot as plt
+
+# Reuse the solver's own model, gas properties and unit constants, so these
+# curves are computed with exactly the same equations as the transient code.
+from pneumatic_duct_transient import (Duct, Gas, churchill_f, steady_dp_isothermal,
+                                      psig_to_pa, pa_to_psig, IN, LBM, PSI)
+
+
+# ============================================================================
+# Block 1 - Inputs: the three ducts, the operating point and the flow units
+# ============================================================================
+CASES = [  # label, internal diameter [m], length [m]
+    ("Duct 1: 1/4 in × 36 in", 0.25 * IN, 36 * IN),
+    ("Duct 2: 1/4 in × 8 in",  0.25 * IN, 8 * IN),
+    ("Duct 3: 3/8 in × 2 m",   0.375 * IN, 2.0),
+]
+COLORS = ["C0", "C1", "C2"]               # same colours as compare_ducts.png
+PPM = LBM / 60                            # 1 lb/min in kg/s (0.00756 kg/s)
+DESIGN_FLOW_PPM = 0.125                   # steady flow of the orifice studied
+RE_LAMINAR = 2300                         # laminar / transition boundary
+ZOOM_PPM = 1.0                            # x-range of the zoomed drop panel [lb/min]
+
+
+# ============================================================================
+# Block 2 - One point of a curve: drop, outlet pressure and flow regime
+# ============================================================================
+def duct_point(mdot, p_in, duct: Duct, gas: Gas):
+    """Steady state of one duct at one airflow.
+
+    mdot  : mass flow [kg/s]
+    p_in  : inlet pressure [Pa abs]
+    Returns a dict with outlet pressure [Pa abs], drop [Pa], Reynolds number,
+    Darcy f, inlet/outlet velocity [m/s] and isothermal outlet Mach number.
+    p_out and dp are NaN past the duct's limiting (choking) flow."""
+    T = gas.T_supply                      # isothermal: gas stays at supply/wall T
+    G = mdot / duct.area                  # mass flux [kg/m^2/s]
+    Re = G * duct.diameter / gas.mu(T)    # Re = rho u D / mu = G D / mu (constant along duct)
+    f = float(churchill_f(max(Re, 1e-9), duct.roughness / duct.diameter))
+
+    # Same function the transient solver uses for its steady-state Step 2.
+    p_out, dp = steady_dp_isothermal(mdot, p_in, duct, gas)
+
+    # Isothermal flow chokes when u = sqrt(RT) at the outlet (Mach 1/sqrt(gamma)).
+    # Past that the equation has no physical solution, so the point is dropped.
+    M_iso = G * math.sqrt(gas.R * T) / p_out if np.isfinite(p_out) else np.nan
+    if not np.isfinite(p_out) or M_iso >= 1.0:
+        p_out, dp = np.nan, np.nan
+    u_in = G * gas.R * T / p_in           # u = G / rho, rho = p / (R T)
+    u_out = G * gas.R * T / p_out if np.isfinite(p_out) else np.nan
+    return dict(p_out=p_out, dp=dp, Re=Re, f=f, u_in=u_in, u_out=u_out,
+                mach_out=u_out / float(gas.sound_speed(T)))
+
+
+# ============================================================================
+# Block 3 - Whole curve: sweep airflow for one duct at one inlet pressure
+# ============================================================================
+def pressure_drop_curve(duct: Duct, gas: Gas, p_in_psig, flows_ppm):
+    """Evaluate duct_point over an array of flows [lb/min].
+    Returns arrays (all the same length as flows_ppm) of dp [psi],
+    outlet pressure [psig], Reynolds number and outlet Mach number."""
+    p_in = psig_to_pa(p_in_psig)
+    pts = [duct_point(q * PPM, p_in, duct, gas) for q in flows_ppm]
+    dp_psi = np.array([p["dp"] for p in pts]) / PSI
+    p_out_psig = np.array([pa_to_psig(p["p_out"]) for p in pts])
+    Re = np.array([p["Re"] for p in pts])
+    mach = np.array([p["mach_out"] for p in pts])
+    return dp_psi, p_out_psig, Re, mach
+
+
+def laminar_limit_ppm(duct: Duct, gas: Gas):
+    """Flow at which Re = 2300 (end of laminar flow) [lb/min].
+    Re = 4 mdot / (pi D mu)  ->  mdot = Re pi D mu / 4. Independent of pressure."""
+    return RE_LAMINAR * math.pi * duct.diameter * gas.mu(gas.T_supply) / 4 / PPM
+
+
+# ============================================================================
+# Block 4 - Command line
+# ============================================================================
+def parse_args():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--p-in", type=float, nargs="+", default=[200.0, 60.0],
+                    help="inlet pressure(s) [psig]; the first is drawn solid (default 200 60)")
+    ap.add_argument("--max-flow", type=float, default=10.0,
+                    help="largest airflow on the curves [lb/min] (default 10)")
+    ap.add_argument("--points", type=int, default=300, help="points per curve")
+    ap.add_argument("--log", action="store_true", help="log-log axes for the drop chart")
+    ap.add_argument("--png", default="pressure_drop_curves.png")
+    ap.add_argument("--csv", default="pressure_drop_curves.csv")
+    return ap.parse_args()
+
+
+# ============================================================================
+# Block 5 - Main: compute curves, print a table, write CSV and chart
+# ============================================================================
+def main():
+    a = parse_args()
+    gas = Gas()
+    ducts = [(label, Duct(L, D)) for label, D, L in CASES]
+
+    # Flow grid. With --log the points are spaced logarithmically so the
+    # laminar (straight-line) part at low flow is resolved too.
+    if a.log:
+        flows = np.logspace(math.log10(a.max_flow) - 3, math.log10(a.max_flow), a.points)
+    else:
+        flows = np.linspace(0.0, a.max_flow, a.points)
+
+    # --- 5a. Compute every curve: results[(duct index, inlet psig)] = arrays
+    results = {}
+    for i, (_, duct) in enumerate(ducts):
+        for p in a.p_in:
+            results[(i, p)] = pressure_drop_curve(duct, gas, p, flows)
+
+    # --- 5b. Console table at a few reference flows, first inlet pressure
+    p_ref = a.p_in[0]
+    ref_flows = [q for q in (0.125, 0.5, 1, 2, 5, 10) if q <= a.max_flow]
+    print(f"Steady pressure drop [psi] at {p_ref:g} psig inlet (isothermal, Churchill f)")
+    print(f"{'flow [lb/min]':>14s}" + "".join(f"{lbl[:6]:>12s}" for lbl, _ in ducts))
+    for q in ref_flows:
+        row = ""
+        for _, duct in ducts:
+            pt = duct_point(q * PPM, psig_to_pa(p_ref), duct, gas)
+            row += f"{pt['dp'] / PSI:>12.4g}" if np.isfinite(pt["dp"]) else f"{'choked':>12s}"
+        print(f"{q:>14g}{row}")
+    print(f"{'laminar up to':>14s}" + "".join(
+        f"{laminar_limit_ppm(d, gas):>12.3g}" for _, d in ducts) + "   [lb/min, Re = 2300]")
+
+    # --- 5c. CSV: one column of flow, then dp and outlet psig for each duct/inlet
+    cols, names = [flows], ["flow_lb_min"]
+    for i, (_, _) in enumerate(ducts):
+        for p in a.p_in:
+            dp, pout, _, _ = results[(i, p)]
+            cols += [dp, pout]
+            names += [f"duct{i + 1}_dp_psi_at_{p:g}psig", f"duct{i + 1}_p_out_psig_at_{p:g}psig"]
+    np.savetxt(a.csv, np.column_stack(cols), delimiter=",", header=",".join(names),
+               comments="", fmt="%.6g")
+    print(f"csv saved: {a.csv}")
+
+    # --- 5d. Chart, three panels:
+    #   left   = drop vs flow over the full range (shows where each duct chokes)
+    #   middle = drop vs flow zoomed to 0-ZOOM_PPM (design flow, laminar region)
+    #   right  = outlet pressure [psig] vs flow for the fixed inlet pressure(s)
+    fig, (ax1, ax_z, ax2) = plt.subplots(1, 3, figsize=(17, 6))
+    zoom = min(ZOOM_PPM, a.max_flow)
+    styles = ["-", "--", ":", "-."]                       # one line style per inlet pressure
+    for i, (label, duct) in enumerate(ducts):
+        q_lam = laminar_limit_ppm(duct, gas)
+        for k, p in enumerate(a.p_in):
+            dp, pout, _, _ = results[(i, p)]
+            ls = styles[k % len(styles)]
+            name = f"{label}, {p:g} psig inlet"
+            ax1.plot(flows, dp, color=COLORS[i], ls=ls, lw=1.6, label=name)
+            ax2.plot(flows, pout, color=COLORS[i], ls=ls, lw=1.6)
+            # Zoom panel: recompute on a fine grid so the low-flow part is smooth.
+            fz = np.linspace(0.0, zoom, 200)
+            dpz = pressure_drop_curve(duct, gas, p, fz)[0]
+            ax_z.plot(fz, dpz, color=COLORS[i], ls=ls, lw=1.6)
+            # Mark the end of laminar flow (Re = 2300) on each drop curve.
+            if q_lam <= zoom:
+                ax_z.plot(q_lam, np.interp(q_lam, fz, dpz), "o", color=COLORS[i],
+                          ms=5, mfc="white")
+            # Mark where the curve stops because the duct chokes.
+            ok = np.isfinite(dp)
+            if not ok.all() and ok.any():
+                j = np.flatnonzero(ok)[-1]
+                ax1.plot(flows[j], dp[j], "x", color=COLORS[i], ms=8, mew=2)
+                ax2.plot(flows[j], pout[j], "x", color=COLORS[i], ms=8, mew=2)
+
+    for ax in (ax1, ax_z, ax2):                            # design flow of the study
+        ax.axvline(DESIGN_FLOW_PPM, color="k", lw=0.8, ls=":")
+        ax.grid(alpha=0.3, which="both")
+        ax.set_xlabel("airflow [lb/min]")
+    ax_z.text(DESIGN_FLOW_PPM, 0.98, " design flow 0.125 lb/min",
+              transform=ax_z.get_xaxis_transform(), va="top", fontsize=8)
+    if a.log:
+        ax1.set(xscale="log", yscale="log")
+    else:
+        ax1.set_xlim(0, a.max_flow); ax1.set_ylim(bottom=0)
+        ax2.set_xlim(0, a.max_flow)
+    ax_z.set_xlim(0, zoom); ax_z.set_ylim(bottom=0)
+    ax1.set(title="Pressure drop (inlet − outlet), full range", ylabel="Δp [psi]")
+    ax_z.set(title=f"Pressure drop, zoom 0–{zoom:g} lb/min", ylabel="Δp [psi]")
+    ax2.set(title="Outlet pressure for a fixed inlet pressure",
+            ylabel="outlet pressure [psig]")
+    fig.legend(*ax1.get_legend_handles_labels(), loc="lower center",
+               ncol=len(ducts), fontsize=8.5, frameon=False)
+    fig.suptitle("Steady pressure-drop curves, air at 20 °C · isothermal compressible flow, "
+                 "Churchill friction   (○ end of laminar flow, Re = 2300;  × duct chokes)",
+                 fontsize=10.5)
+    fig.tight_layout(rect=(0, 0.09, 1, 1))
+    fig.savefig(a.png, dpi=130)
+    print(f"plot saved: {a.png}")
+
+
+if __name__ == "__main__":
+    main()
