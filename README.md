@@ -80,7 +80,7 @@ outlet pressure of the three ducts, using the solver's own isothermal
 compressible friction model (Churchill f).
 
 ```bash
-python pressure_drop_curves.py                    # 200 and 60 psig inlet, 0-10 lb/min
+python pressure_drop_curves.py                    # 200 and 60 psig inlet, 0-0.25 lb/min
 python pressure_drop_curves.py --p-in 200 150 60 --max-flow 3
 python pressure_drop_curves.py --log              # log-log drop chart
 ```
