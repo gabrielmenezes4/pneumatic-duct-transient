@@ -87,6 +87,34 @@ python pressure_drop_curves.py --log              # log-log drop chart
 
 ![Pressure-drop curves](examples/pressure_drop_curves.png)
 
+## Pressure along each duct, and steady-state check
+
+`pressure_along_ducts.py` runs the transient solver for each duct and draws one
+chart per duct: pressure versus time at five points along it, a zoom on the
+ramp end, a position-time map of the waves, and profiles along the duct.
+
+```bash
+python pressure_along_ducts.py               # ~20 min on 4 cores (long steady runs)
+python pressure_along_ducts.py --no-steady   # transient charts only (~1 min)
+```
+
+| Duct 1: 1/4 in × 36 in | Duct 2: 1/4 in × 8 in | Duct 3: 3/8 in × 2 m |
+|---|---|---|
+| ![](examples/pressure_along_duct_1.png) | ![](examples/pressure_along_duct_2.png) | ![](examples/pressure_along_duct_3.png) |
+
+It also runs each duct to steady state (17 s, 17 s and 38.5 s, until the
+ringing has died out and the compression-heated gas has cooled to the wall)
+and compares the end state with the steady model used to size the orifice:
+
+| | Duct 1 | Duct 2 | Duct 3 |
+|---|---|---|---|
+| Orifice flow, simulated | 0.1250 lb/min | 0.1250 lb/min | 0.1250 lb/min |
+| Drop, simulated | 0.018221 psi | 0.0040491 psi | 0.0055666 psi |
+| Drop, analytic at 0.125 lb/min | 0.018222 psi | 0.0040492 psi | 0.0055667 psi |
+| Largest profile difference along the duct | 6e-7 psi | 1e-7 psi | 4e-8 psi |
+
+![Steady-state check](examples/steady_state_check.png)
+
 ## Validation
 
 - Steady Δp vs analytic isothermal flow (4 mm × 10 m): 1.986 vs 1.987 psi

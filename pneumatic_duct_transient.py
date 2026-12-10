@@ -204,7 +204,7 @@ class Outlet:
 @dataclass
 class Result:
     t: np.ndarray
-    x: np.ndarray                    # cell centres [m]
+    x: np.ndarray                    # position of each cell pressure [m], (i+1) dx
     p: np.ndarray                    # [n_t, N] Pa abs
     T: np.ndarray                    # [n_t, N] K
     q: np.ndarray                    # [n_t, N] kg/s at links
@@ -405,7 +405,11 @@ def simulate(duct: Duct, gas: Gas, ramp: RampInput, outlet: Outlet,
         t += dt
 
     # "t < t_end ?" answered no: leave the loop and go to Step 6
-    x = (np.arange(N) + 0.5) * dx
+    # Position of each stored pressure. The momentum equation joins the inlet
+    # (x = 0) to cell 0, and each cell to the next, over one full dx, so cell
+    # i's pressure belongs at (i + 1) dx and the last cell sits at the outlet,
+    # x = L (the orifice).
+    x = (np.arange(N) + 1.0) * dx
     res = Result(t_s, x, P, TT, QQ, PIN, QOUT)
     res.metrics = compute_metrics(res, duct, gas, ramp, outlet)   # [Step 6]
     return res
