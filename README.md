@@ -85,6 +85,24 @@ Lengths accept `mm, cm, m, in, ft`; volumes `m3, L, cc, in3`; flows
 | Ringing p-p 200–250 ms after ramp | 0.9 psi | ≈0 | 5.6 psi |
 | Steady Δp at 0.125 lb/min | 0.018 psi | 0.004 psi | 0.006 psi |
 
+### Ringing frequency
+
+Each duct rings in its quarter-wave mode: almost closed at the orifice and
+held at fixed pressure at the inlet, so the fundamental is f = c / 4L, with
+odd overtones at 3f, 5f, … (c = 343 m/s, air at 20 °C).
+
+| Duct | Length | Period 4L/c | Frequency c/4L | Simulated | Overtones 3f, 5f |
+|---|---|---|---|---|---|
+| Duct 1: 1/4 in × 36 in | 0.914 m | 10.7 ms | 94 Hz | 92 Hz | 282, 469 Hz |
+| Duct 2: 1/4 in × 8 in | 0.203 m | 2.37 ms | 422 Hz | 418 Hz | 1267, 2111 Hz |
+| Duct 3: 3/8 in × 2 m | 2.00 m | 23.3 ms | 43 Hz | 42 Hz | 129, 215 Hz |
+
+The frequency depends only on length (and gas temperature), not on diameter.
+"Simulated" is measured from the outlet pressure over the first ten cycles
+after the ramp, on the grids used in `compare_ducts.py`. It reads 1–2 % low
+because of grid resolution: for duct 2, 30 / 60 / 120 cells give 418 / 421 /
+423 Hz, approaching the theoretical value.
+
 How much ringing is left after the ramp depends on where the duct is in its
 4L/c cycle when the ramp stops. For the 3/8 in × 2 m duct, varying the ramp
 rate from 1100 to 1300 psig/s moves the post-ramp ringing between 10 and
@@ -117,6 +135,29 @@ python pressure_drop_curves.py --log              # log-log drop chart
 At 60 psig inlet the drops are about three times larger (0.19 psi for the
 36 in duct at 0.25 lb/min). The flow is laminar below 0.03–0.04 lb/min, which
 shows as a change of slope in the curves.
+
+### Density-normalized drop, Δp · σ/σ₀
+
+The script also writes `pressure_drop_curves_normalized.png`, with the drop
+normalized to standard air density:
+
+- σ/σ₀ = ρ_mean / ρ₀, with ρ_mean = (p₁ + p₂)/2RT the mean gas density in the
+  duct and ρ₀ standard air at 14.696 psia and 20 °C (0.0752 lb/ft³)
+- Δp · σ/σ₀ is the drop the duct would have at standard density
+
+Rearranged, the isothermal model reads Δp · ρ_mean = (G²/2)[fL/D + 2 ln(p₁/p₂)],
+and f depends only on airflow, so the normalized drop is a single curve per
+duct whatever the inlet pressure: the 200 and 60 psig curves agree within 0.1 %.
+To get the real drop at another pressure, divide by that pressure's σ/σ₀
+(about p_abs / 14.696 psia; 14.6 at 200 psig, 5.08 at 60 psig).
+
+![Normalized pressure-drop curves](examples/pressure_drop_curves_normalized.png)
+
+| Δp · σ/σ₀ | 1/4 in × 36 in | 1/4 in × 8 in | 3/8 in × 2 m |
+|---|---|---|---|
+| 0.05 lb/min | 0.053 psi | 0.012 psi | 0.015 psi |
+| 0.125 lb/min (design) | 0.27 psi | 0.059 psi | 0.081 psi |
+| 0.25 lb/min | 0.94 psi | 0.21 psi | 0.28 psi |
 
 ## Pressure along each duct, and steady-state check
 

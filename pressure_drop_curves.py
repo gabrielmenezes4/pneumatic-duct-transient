@@ -14,9 +14,23 @@ maximum; at every flow the outlet pressure p2 and the drop dp = p1 - p2 are
 computed. Results go to a chart (pressure_drop_curves.png) and a table
 (pressure_drop_curves.csv).
 
+Density-normalized drop (second chart, pressure_drop_curves_normalized.png):
+
+    sigma / sigma_0 = rho_mean / rho_0
+        rho_mean = (p1 + p2) / (2 R T)      mean gas density in the duct
+        rho_0    = 14.696 psia, 20 °C       standard air, 1.204 kg/m^3 (0.0752 lb/ft^3)
+    dp_0 = dp * sigma / sigma_0             drop the duct would have at standard density
+
+  Rearranging the isothermal equation with p1^2 - p2^2 = 2 rho_mean R T dp:
+        dp * rho_mean = (G^2 / 2) [ f L/D + 2 ln(p1/p2) ]
+  f depends only on Re = G D / mu, so dp * sigma/sigma_0 depends on airflow but
+  not on the inlet pressure (apart from the small 2 ln(p1/p2) acceleration
+  term): curves for different inlet pressures collapse onto one per duct.
+
     python pressure_drop_curves.py                         # 200 and 60 psig inlet, 0-0.25 lb/min
     python pressure_drop_curves.py --max-flow 10           # up to 10 lb/min (shows choking)
     python pressure_drop_curves.py --log                   # log-log dp chart
+    python pressure_drop_curves.py --p-in 200 100 60 15    # more inlet pressures
 
 The curves are for steady flow only: no ramp, no waves, no orifice. They show
 how much pressure a duct loses when it carries a given airflow continuously.
@@ -47,6 +61,8 @@ COLORS = ["C0", "C1", "C2"]               # same colours as compare_ducts.png
 PPM = LBM / 60                            # 1 lb/min in kg/s (0.00756 kg/s)
 DESIGN_FLOW_PPM = 0.125                   # steady flow of the orifice studied
 RE_LAMINAR = 2300                         # laminar / transition boundary
+P_STD = 101325.0                          # reference pressure, 14.696 psia [Pa]
+T_STD = 293.15                            # reference temperature, 20 °C [K]
 
 
 # ============================================================================
@@ -75,8 +91,15 @@ def duct_point(mdot, p_in, duct: Duct, gas: Gas):
         p_out, dp = np.nan, np.nan
     u_in = G * gas.R * T / p_in           # u = G / rho, rho = p / (R T)
     u_out = G * gas.R * T / p_out if np.isfinite(p_out) else np.nan
+    # Density ratio sigma/sigma_0: mean gas density in the duct over standard
+    # air (14.696 psia, 20 °C). rho = p / (R T), so with T = T_STD the ratio
+    # reduces to mean absolute pressure over 14.696 psia.
+    rho_0 = P_STD / (gas.R * T_STD)
+    rho_mean = 0.5 * (p_in + p_out) / (gas.R * T)
+    sigma = rho_mean / rho_0
     return dict(p_out=p_out, dp=dp, Re=Re, f=f, u_in=u_in, u_out=u_out,
-                mach_out=u_out / float(gas.sound_speed(T)))
+                mach_out=u_out / float(gas.sound_speed(T)),
+                sigma=sigma, dp_norm=dp * sigma)
 
 
 # ============================================================================
@@ -85,14 +108,17 @@ def duct_point(mdot, p_in, duct: Duct, gas: Gas):
 def pressure_drop_curve(duct: Duct, gas: Gas, p_in_psig, flows_ppm):
     """Evaluate duct_point over an array of flows [lb/min].
     Returns arrays (all the same length as flows_ppm) of dp [psi],
-    outlet pressure [psig], Reynolds number and outlet Mach number."""
+    outlet pressure [psig], Reynolds number, outlet Mach number,
+    sigma/sigma_0 [-] and the normalized drop dp * sigma/sigma_0 [psi]."""
     p_in = psig_to_pa(p_in_psig)
     pts = [duct_point(q * PPM, p_in, duct, gas) for q in flows_ppm]
     dp_psi = np.array([p["dp"] for p in pts]) / PSI
     p_out_psig = np.array([pa_to_psig(p["p_out"]) for p in pts])
     Re = np.array([p["Re"] for p in pts])
     mach = np.array([p["mach_out"] for p in pts])
-    return dp_psi, p_out_psig, Re, mach
+    sigma = np.array([p["sigma"] for p in pts])
+    dp_norm = np.array([p["dp_norm"] for p in pts]) / PSI
+    return dp_psi, p_out_psig, Re, mach, sigma, dp_norm
 
 
 def laminar_limit_ppm(duct: Duct, gas: Gas):
@@ -114,6 +140,8 @@ def parse_args():
     ap.add_argument("--points", type=int, default=300, help="points per curve")
     ap.add_argument("--log", action="store_true", help="log-log axes for the drop chart")
     ap.add_argument("--png", default="pressure_drop_curves.png")
+    ap.add_argument("--png-norm", default="pressure_drop_curves_normalized.png",
+                    help="file for the density-normalized chart (dp * sigma/sigma_0)")
     ap.add_argument("--csv", default="pressure_drop_curves.csv")
     return ap.parse_args()
 
@@ -152,16 +180,28 @@ def main():
             pt = duct_point(q * PPM, psig_to_pa(p_ref), duct, gas)
             row += f"{pt['dp'] / PSI:>12.4g}" if np.isfinite(pt["dp"]) else f"{'choked':>12s}"
         print(f"{q:>14g}{row}")
+    print(f"Normalized drop dp * sigma/sigma_0 [psi] (sigma_0 = 14.696 psia, 20 °C)")
+    for q in ref_flows:
+        row = ""
+        for _, duct in ducts:
+            vals = [duct_point(q * PPM, psig_to_pa(p), duct, gas)["dp_norm"] / PSI
+                    for p in a.p_in]
+            row += f"{vals[0]:>12.4g}" if np.isfinite(vals[0]) else f"{'choked':>12s}"
+        print(f"{q:>14g}{row}")
     print(f"{'laminar up to':>14s}" + "".join(
         f"{laminar_limit_ppm(d, gas):>12.3g}" for _, d in ducts) + "   [lb/min, Re = 2300]")
 
-    # --- 5c. CSV: one column of flow, then dp and outlet psig for each duct/inlet
+    # --- 5c. CSV: one column of flow, then for each duct/inlet: dp, outlet
+    #     psig, sigma/sigma_0 and the normalized drop dp * sigma/sigma_0
     cols, names = [flows], ["flow_lb_min"]
     for i, (_, _) in enumerate(ducts):
         for p in a.p_in:
-            dp, pout, _, _ = results[(i, p)]
-            cols += [dp, pout]
-            names += [f"duct{i + 1}_dp_psi_at_{p:g}psig", f"duct{i + 1}_p_out_psig_at_{p:g}psig"]
+            dp, pout, *_ = results[(i, p)]
+            sigma, dp_norm = results[(i, p)][4:6]
+            cols += [dp, pout, sigma, dp_norm]
+            tag = f"duct{i + 1}_"
+            names += [f"{tag}dp_psi_at_{p:g}psig", f"{tag}p_out_psig_at_{p:g}psig",
+                      f"{tag}sigma_ratio_at_{p:g}psig", f"{tag}dp_norm_psi_at_{p:g}psig"]
     np.savetxt(a.csv, np.column_stack(cols), delimiter=",", header=",".join(names),
                comments="", fmt="%.6g")
     print(f"csv saved: {a.csv}")
@@ -181,7 +221,7 @@ def main():
     for i, (label, duct) in enumerate(ducts):
         q_lam = laminar_limit_ppm(duct, gas)
         for k, p in enumerate(a.p_in):
-            dp, pout, _, _ = results[(i, p)]
+            dp, pout, *_ = results[(i, p)]
             ls = styles[k % len(styles)]
             ax1.plot(flows, dp, color=COLORS[i], ls=ls, lw=1.6,
                      label=f"{label}, {p:g} psig inlet")
@@ -223,6 +263,65 @@ def main():
     fig.tight_layout()
     fig.savefig(a.png, dpi=130)
     print(f"plot saved: {a.png}")
+
+    # --- 5e. Normalized chart:
+    #   left  = dp * sigma/sigma_0 vs flow: the drop at standard density. One
+    #           curve per duct and inlet pressure; they lie on top of each other
+    #           because f depends on airflow only (see the module docstring)
+    #   right = drop at the design flow (0.125 lb/min) vs inlet pressure,
+    #           real (dashed) and normalized (solid): the real drop falls as
+    #           1/(sigma/sigma_0) while the normalized one stays flat. The top
+    #           axis gives sigma/sigma_0 for each inlet pressure.
+    fig, (axn, axs) = plt.subplots(1, 2, figsize=(15, 6.2),
+                                   gridspec_kw=dict(width_ratios=(1.25, 1)))
+    for i, (label, duct) in enumerate(ducts):
+        for k, p in enumerate(a.p_in):
+            sigma, dp_norm = results[(i, p)][4:6]
+            ls = styles[k % len(styles)]
+            axn.plot(flows, dp_norm, color=COLORS[i], ls=ls, lw=1.6 + 0.6 * (k == 0),
+                     alpha=1 if k == 0 else 0.9, label=f"{label}, {p:g} psig inlet")
+    p_sweep = np.linspace(0.0, 250.0, 126)                    # inlet pressure [psig]
+    for i, (label, duct) in enumerate(ducts):
+        pts = [duct_point(DESIGN_FLOW_PPM * PPM, psig_to_pa(p), duct, gas) for p in p_sweep]
+        axs.plot(p_sweep, [q["dp"] / PSI for q in pts], color=COLORS[i], ls="--", lw=1.4)
+        axs.plot(p_sweep, [q["dp_norm"] / PSI for q in pts], color=COLORS[i], lw=1.8,
+                 label=label)
+    axs.plot([], [], "k-", label="Δp · σ/σ₀ (normalized)")
+    axs.plot([], [], "k--", label="Δp (real)")
+    axs.set(yscale="log", xlim=(0, 250), xlabel="inlet pressure [psig]",
+            ylabel="pressure drop [psi]",
+            title=f"At {DESIGN_FLOW_PPM:g} lb/min: real vs normalized drop")
+    # top axis: sigma/sigma_0 for each inlet pressure (drop is negligible here,
+    # so the mean density is the inlet density: sigma/sigma_0 = p_abs / 14.696 psia)
+    top = axs.secondary_xaxis("top", functions=(
+        lambda p: (np.asarray(p) * PSI + P_STD) / P_STD,
+        lambda r: (np.asarray(r) * P_STD - P_STD) / PSI))
+    top.set_xlabel("σ/σ₀  [–]")
+    axs.legend(fontsize=8.5, loc="center right")
+    axs.grid(alpha=0.3, which="both")
+    for ax in (axn,):
+        ax.axvline(DESIGN_FLOW_PPM, color="k", lw=0.8, ls=":")
+        ax.grid(alpha=0.3, which="both")
+        ax.set_xlabel("airflow [lb/min]")
+        if not a.log:
+            ax.set_xlim(0, a.max_flow)
+    for p in a.p_in:                                       # sigma/sigma_0 of each curve
+        sig = results[(0, p)][4][0]
+        axn.plot([], [], " ", label=f"σ/σ₀ = {sig:.2f} at {p:g} psig inlet")
+    axn.text(DESIGN_FLOW_PPM, 0.98, " design flow 0.125 lb/min",
+             transform=axn.get_xaxis_transform(), va="top", fontsize=8)
+    if a.log:
+        axn.set(xscale="log", yscale="log")
+    else:
+        axn.set_ylim(bottom=0)
+    axn.set(title="Normalized pressure drop Δp · σ/σ₀ (drop at standard air density)",
+            ylabel="Δp · σ/σ₀  [psi]")
+    axn.legend(fontsize=8.5, loc="upper left")
+    fig.suptitle("σ/σ₀: mean gas density in the duct over standard air (14.696 psia, 20 °C, "
+                 "0.0752 lb/ft³) · same steady model as pressure_drop_curves.png", fontsize=10.5)
+    fig.tight_layout()
+    fig.savefig(a.png_norm, dpi=130)
+    print(f"plot saved: {a.png_norm}")
 
 
 if __name__ == "__main__":
